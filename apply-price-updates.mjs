@@ -33,7 +33,7 @@ function setProp(block, name, value) {
     return block.replace(new RegExp(`(\\s+)${name}="[^"]*"`, 'g'), (_, ws) => `${ws}${name}="${value}"`);
   }
   // Prop doesn't exist — insert before the closing />
-  return block.replace(/(\s*\/>)$/, `\n  ${name}="${value}"$1`);
+  return block.replace(/(\s*\/>)$/, (_, end) => `\n  ${name}="${value}"${end}`);
 }
 
 function removeProp(block, name) {

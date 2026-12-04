@@ -20,7 +20,8 @@ const {
 } = Astro.props;
 
 const siteName = 'PielSmart';
-const fullTitle = title.includes(siteName) ? title : `${title} | ${siteName}`;
+// Google cuts titles at ~60 chars; skip the brand suffix when it would push the title past that.
+const fullTitle = title.includes(siteName) || title.length > 48 ? title : `${title} | ${siteName}`;
 const ogImageUrl = ogImage
   ? (ogImage.startsWith('http') ? ogImage : new URL(ogImage, Astro.site).href)
   : undefined;
