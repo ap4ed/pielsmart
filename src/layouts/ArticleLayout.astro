@@ -271,6 +271,25 @@ const breadcrumbSchema = {
     color: #e07b39;
   }
 
+  .article-body :global(table:not(.comparison-table)) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+    line-height: 1.45;
+    margin: 1.25rem 0 1.75rem;
+  }
+  .article-body :global(table:not(.comparison-table) th) {
+    text-align: left;
+    padding: 0.6rem 0.5rem;
+    border-bottom: 2px solid #1a1a2e;
+    color: #1a1a2e;
+  }
+  .article-body :global(table:not(.comparison-table) td) {
+    padding: 0.6rem 0.5rem;
+    border-bottom: 1px solid #e8e8e8;
+    vertical-align: top;
+  }
+
   .author-box {
     display: flex;
     gap: 1.25rem;
