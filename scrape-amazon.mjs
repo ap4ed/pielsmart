@@ -84,29 +84,44 @@ const page = await context.newPage();
 
 // ── Set delivery to Miami 33166 ───────────────────────────────────────────────
 console.log('🌐 Opening Amazon...');
-await page.goto('https://www.amazon.com', { waitUntil: 'domcontentloaded', timeout: 30000 });
-await page.waitForTimeout(2500);
 
-const deliverTo = page.locator('#nav-global-location-popover-link, #glow-ingress-line2');
-if (await deliverTo.count() > 0) {
-  await deliverTo.first().click();
-  await page.waitForTimeout(1800);
-  const zipInput = page.locator('#GLUXZipUpdateInput');
-  if (await zipInput.count() > 0) {
-    await zipInput.first().fill('33166');
-    await page.waitForTimeout(600);
-    const applyBtn = page.locator('[data-action="GLUXZipUpdate"] input[type=submit], #GLUXZipUpdate input[type=submit]');
-    if (await applyBtn.count() > 0) {
-      await applyBtn.first().click();
-      await page.waitForTimeout(3500);
-    }
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(1000);
-  }
+async function currentLocation() {
+  const t = await page.locator('#glow-ingress-line2').first().textContent({ timeout: 5000 }).catch(() => '');
+  return (t ?? '').replace(/[\u200c\u200e\s]+/g, ' ').trim();
 }
 
-const finalLocation = await page.locator('#glow-ingress-line2').textContent().catch(() => 'unknown');
-console.log(`📍 Location: ${finalLocation.trim()}\n`);
+// Prices are only valid for the US zip. Retry, then abort: never scrape another country's prices.
+async function setMiami() {
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    await page.goto('https://www.amazon.com', { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    const gate = page.locator('input[value="Continue shopping"], button:has-text("Continue shopping")');
+    if (await gate.count() > 0) {
+      await gate.first().click({ timeout: 30000 }).catch(() => {});
+      await page.waitForTimeout(2500);
+    }
+    if ((await currentLocation()).includes('33166')) return true;
+    await page.locator('#nav-global-location-popover-link').first().click({ timeout: 8000 }).catch(() => {});
+    const zip = page.locator('#GLUXZipUpdateInput').first();
+    if (await zip.waitFor({ state: 'visible', timeout: 10000 }).then(() => true, () => false)) {
+      await zip.fill('33166');
+      await page.locator('#GLUXZipUpdate input[type=submit], [data-action="GLUXZipUpdate"] input[type=submit]').first().click({ timeout: 8000 }).catch(() => {});
+      await page.waitForTimeout(3000);
+    }
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+    if ((await currentLocation()).includes('33166')) return true;
+    console.log(`   zip not applied (attempt ${attempt}/4): "${await currentLocation()}"`);
+  }
+  return false;
+}
+
+if (!(await setMiami())) {
+  console.error('❌ Could not set delivery to Miami 33166. Aborting: prices would be for the wrong country.');
+  await browser.close();
+  process.exit(2);
+}
+console.log(`📍 Location: ${await currentLocation()}\n`);
 
 // ── Scrape a single ASIN ──────────────────────────────────────────────────────
 async function scrapeProduct(asin) {
@@ -136,6 +151,11 @@ async function scrapeProduct(asin) {
       error: isCaptcha ? 'CAPTCHA/bot detection — see debug-' + asin + '.png' : 'Product title not found — page may not have loaded',
       screenshotSaved: `debug-${asin}.png`,
     };
+  }
+
+  const loc = await currentLocation();
+  if (!loc.includes('33166')) {
+    return { asin, error: `Wrong delivery location "${loc}" (need Miami 33166), price discarded` };
   }
 
   // Scroll down a little to trigger lazy-load elements (ratings, image zoom)
@@ -221,14 +241,22 @@ async function scrapeProduct(asin) {
     // ── Other ─────────────────────────────────────────────────────────────────
     const title = text('#productTitle');
     const availability = text('#availability span, #outOfStock');
+    const variant = [...document.querySelectorAll('#twister .selection, [id^="inline-twister-expanded-dimension-text"]')].map((e) => e.textContent.trim()).join(' / ') || null;
+    const pageAsin = document.querySelector('#ASIN')?.value ?? null;
     const hasPrime = !!document.querySelector('.a-icon-prime');
 
     return {
-      title, imageUrl, rating, reviewCount,
+      title, variant, pageAsin, imageUrl, rating, reviewCount,
       salePrice, listPrice, discount, youSave, coupon,
       availability, prime: hasPrime,
     };
   });
+
+  for (const f of ['salePrice', 'listPrice']) if (data[f] === 'null' || data[f] === '') data[f] = null;
+  if (!data.salePrice) return { asin, error: `No price shown (availability: ${(data.availability ?? 'unknown').slice(0, 60)})` };
+  if ([data.salePrice, data.listPrice].some((p) => p && !p.startsWith('$'))) {
+    return { asin, error: `Non-USD price "${data.salePrice}", discarded` };
+  }
 
   // ── Clean image URL ───────────────────────────────────────────────────────
   data.imageUrl = cleanImageUrl(data.imageUrl);
@@ -277,6 +305,7 @@ for (const asin of asins) {
 
   console.log(`${dealBadge} | ASIN: ${asin}`);
   console.log(`  Title:       ${data.title?.slice(0, 80) ?? 'n/a'}`);
+  console.log(`  Variant:     ${data.variant ?? '—'}${data.pageAsin && data.pageAsin !== asin ? `  ⚠️ Amazon switched to ${data.pageAsin}` : ''}`);
   console.log(`  Sale price:  ${data.salePrice ?? '—'}`);
   console.log(`  List price:  ${data.listPrice ?? '—  (no strikethrough)'}`);
   console.log(`  Discount:    ${data.discount ?? '—'}${data.youSave ? '  (saves ' + data.youSave + ')' : ''}`);
